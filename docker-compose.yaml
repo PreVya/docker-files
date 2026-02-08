@@ -1,0 +1,138 @@
+version: "3.9"
+
+name: fullstack-app
+
+services:
+
+  backend:
+    container_name: backend-container
+    image: backend-image:latest
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: production
+      args:
+        APP_ENV: production
+    command: >
+      uvicorn app.main:app
+      --host 0.0.0.0
+      --port 8000
+    entrypoint: []
+    working_dir: /app
+    user: "1000:1000"
+    environment:
+      APP_ENV: production
+      DB_HOST: db
+    env_file:
+      - ./backend/.env
+    ports:
+      - "8000:8000"
+    expose:
+      - "8000"
+    volumes:
+      - backend_data:/app/data
+      - ./backend:/app:ro
+    networks:
+      - app-network
+    depends_on:
+      - db
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+        reservations:
+          memory: 256M
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    secrets:
+      - db_password
+    configs:
+      - source: app_config
+        target: /etc/app/config.yaml
+    profiles:
+      - backend
+
+  frontend:
+    container_name: frontend-container
+    image: frontend-image:latest
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NODE_ENV: production
+    command: ["nginx", "-g", "daemon off;"]
+    working_dir: /usr/share/nginx/html
+    environment:
+      API_URL: http://backend:8000
+    ports:
+      - "3000:80"
+    expose:
+      - "80"
+    volumes:
+      - ./frontend/build:/usr/share/nginx/html:ro
+    networks:
+      - app-network
+    depends_on:
+      - backend
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    profiles:
+      - frontend
+
+  db:
+    image: postgres:15
+    container_name: postgres-db
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      POSTGRES_DB: appdb
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks:
+      - app-network
+    restart: always
+    secrets:
+      - db_password
+
+networks:
+  app-network:
+    driver: bridge
+    attachable: true
+    internal: false
+    name: custom-app-network
+
+volumes:
+  backend_data:
+    driver: local
+  db_data:
+    driver: local
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+
+configs:
+  app_config:
+    file: ./configs/config.yaml
